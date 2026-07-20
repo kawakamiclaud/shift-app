@@ -96,6 +96,10 @@
   .cell .d { font-size: 11px; font-weight: 700; }
   .cell .v { font-size: 10px; font-weight: 700; line-height: 1.15; text-align: center; word-break: keep-all; }
   .cell.locked { background: #f0f1f2; cursor: default; }
+  .cell.h-full { background: #e4e7e9; border-color: #cfd4d8; cursor: default; }
+  .cell.h-full .d { color: #9aa0a5; }
+  .cell.h-full .v { color: #8a9096; font-size: 8.5px; }
+  .cell.h-exec { border-style: dashed; }
   .cell.v-work   { background: var(--green-pale); border-color: var(--green); }
   .cell.v-work .v { color: var(--green-dark); }
   .cell.v-off    { background: #eceff1; }
@@ -234,7 +238,7 @@
           <span class="lg-work">出勤</span><span class="lg-off">休み</span>
           <span class="lg-half">午前休・午後休</span><span class="lg-time">時間指定</span>
         </div>
-        <p class="hint">日付をタップして選ぶだけ。毎月<strong>25日までに翌月分</strong>を提出してください。</p>
+        <p class="hint">日付をタップして選ぶだけ。毎月<strong>25日までに翌月分</strong>を提出してください。<br>グレーの「会社休み」は変更できません。点線の「休※」は役員出勤日で、該当の方は変更できます。</p>
       </div>
     </div>
 
@@ -314,6 +318,7 @@ const S = {
   monthOffset: 1,       // 0=今月 1=翌月
   init: null,           // {staff:[], part:[]}
   serverValues: {},     // 提出済み {d: '〇'...}
+  holidays: {},         // 会社休み {d: 'full'|'exec'}
   edits: {},            // 画面上の変更 {d: value|{start,end}}
   editingDay: null
 };
@@ -359,8 +364,8 @@ function mockApi(p) {
     };
     if (p.action === 'person') {
       const v = {};
-      [5, 12, 19, 26].forEach(d => v[d] = '休');
-      return { values: v };
+      [2, 9, 23, 30].forEach(d => v[d] = '休');
+      return { values: v, holidays: { 2: 'full', 5: 'exec', 9: 'full', 23: 'full', 30: 'full' } };
     }
     if (p.action === 'history') return { items: [
       { at: '2026/07/18 8:02', name: '髙木 綾', date: '2026-07-18', before: '〇', after: '午前休', note: '' },
@@ -437,8 +442,10 @@ async function loadCalendar() {
   try {
     const data = await api({ action: 'person', month: monthStr(S.monthOffset), name: S.name });
     S.serverValues = data.values || {};
+    S.holidays = data.holidays || {};
   } catch (e) {
     S.serverValues = {};
+    S.holidays = {};
     toast('読み込みに失敗: ' + e.message, 'err');
   }
   renderCalendar();
@@ -471,10 +478,19 @@ function renderCalendar() {
     if (d > 1 && dow === 0) html += '</tr><tr>';
     const edited = d in S.edits;
     const v = edited ? S.edits[d] : S.serverValues[d];
-    const cls = classOf(typeof v === 'object' ? 'time' : v);
+    const hol = S.holidays[d];
+    let cls = classOf(typeof v === 'object' ? 'time' : v);
+    let label = v ? dispOf(v) : '';
+    if (hol === 'full') {
+      cls = 'h-full';
+      label = '会社休み';
+    } else if (hol === 'exec') {
+      cls += ' h-exec';
+      if (label === '休') label = '休※';
+    }
     html += `<td class="${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}">
       <div class="cell ${cls} ${edited ? 'changed' : ''}" onclick="openSheet(${d})">
-        <span class="d">${d}</span><span class="v">${v ? dispOf(v) : ''}</span>
+        <span class="d">${d}</span><span class="v">${label}</span>
       </div></td>`;
   }
   html += '</tr>';
@@ -483,6 +499,7 @@ function renderCalendar() {
 
 /* ---- 日付選択シート ---- */
 function openSheet(d) {
+  if (S.holidays[d] === 'full') { toast('この日は会社休みです', 'err'); return; }
   S.editingDay = d;
   const [y, m] = monthStr(S.monthOffset).split('-').map(Number);
   const dow = '日月火水木金土'[new Date(y, m - 1, d).getDay()];
