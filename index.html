@@ -110,12 +110,15 @@
   .cell.v-time .v { color: var(--blue); }
   .cell.v-sick   { background: #fdecec; border-color: var(--red); }
   .cell.v-sick .v { color: var(--red); }
+  .cell.v-paid   { background: #f2ecfb; border-color: #8e6bc4; }
+  .cell.v-paid .v { color: #6b3fa0; }
   .cell.changed { box-shadow: 0 0 0 2px var(--orange); }
 
   .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--gray); margin-top: 10px; }
   .legend span::before { content: "●"; margin-right: 3px; }
   .lg-work::before { color: var(--green); } .lg-off::before { color: var(--gray); }
   .lg-half::before { color: var(--amber); } .lg-time::before { color: var(--blue); }
+  .lg-paid::before { color: #8e6bc4; }
 
   .submit-bar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
@@ -146,6 +149,7 @@
   .opt.o-work { color: var(--green-dark); } .opt.o-off { color: var(--gray); }
   .opt.o-half { color: #8a6d00; } .opt.o-time { color: var(--blue); }
   .opt.o-sick { color: var(--red); } .opt.o-clear { color: var(--ink); }
+  .opt.o-paid { color: #6b3fa0; }
   .time-row { display: none; gap: 8px; margin-top: 12px; align-items: center; }
   .time-row.open { display: flex; }
   .time-row input { flex: 1; padding: 12px; font-size: 16px; border: 1.5px solid var(--line); border-radius: 10px; }
@@ -236,7 +240,7 @@
         <table class="cal hidden" id="calTable"></table>
         <div class="legend">
           <span class="lg-work">出勤</span><span class="lg-off">休み</span>
-          <span class="lg-half">午前休・午後休</span><span class="lg-time">時間指定</span>
+          <span class="lg-half">午前休・午後休</span><span class="lg-time">時間指定</span><span class="lg-paid">有給</span>
         </div>
         <p class="hint">日付をタップして選ぶだけ。毎月<strong>25日までに翌月分</strong>を提出してください。<br>グレーの「会社休み」は変更できません。点線の「休※」は役員出勤日で、該当の方は変更できます。</p>
       </div>
@@ -291,6 +295,7 @@
   <div class="opt-grid">
     <button class="opt o-work" onclick="setDay('〇')">出勤</button>
     <button class="opt o-off" onclick="setDay('休')">休み</button>
+    <button class="opt o-paid" onclick="setDay('有給')">有給</button>
     <button class="opt o-half" onclick="setDay('午前休')">午前休</button>
     <button class="opt o-half" onclick="setDay('午後休')">午後休</button>
     <button class="opt o-time" onclick="toggleTimeRow()">時間指定</button>
@@ -459,6 +464,7 @@ function classOf(v) {
   if (v === '休' || v === '休み') return 'v-off';
   if (v === '午前休' || v === '午後休') return 'v-half';
   if (v === '病欠' || v === '欠勤') return 'v-sick';
+  if (v === '有給') return 'v-paid';
   return 'v-time';
 }
 function dispOf(v) {
