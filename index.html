@@ -155,6 +155,19 @@
   .time-row input { flex: 1; padding: 12px; font-size: 16px; border: 1.5px solid var(--line); border-radius: 10px; }
   .time-row .btn { flex: 1.2; padding: 12px; }
 
+  .sheet.holiday-mode .o-off, .sheet.holiday-mode .o-half,
+  .sheet.holiday-mode .o-time, .sheet.holiday-mode .o-clear, .sheet.holiday-mode .o-paid { display: none; }
+  #btnHolidayCancel { width: 100%; margin-top: 8px; }
+
+  .day-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; max-height: 46vh; overflow-y: auto; }
+  .day-grid button {
+    border: 1.5px solid var(--line); border-radius: 8px; background: #fff;
+    padding: 10px 2px; font-size: 13px; font-weight: 700; cursor: pointer; color: var(--ink);
+  }
+  .day-grid button:active { background: var(--green-pale); }
+  .day-grid button:disabled { color: #c7ccd0; background: #f5f6f7; cursor: default; }
+  .day-grid button.used { border-color: var(--orange); background: var(--orange-pale); color: #b5601d; }
+
   .today-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
   .today-opts .opt { padding: 20px 6px; font-size: 16px; }
   .today-opts .opt.selected { border-color: var(--orange); background: var(--orange-pale); }
@@ -242,7 +255,7 @@
           <span class="lg-work">出勤</span><span class="lg-off">休み</span>
           <span class="lg-half">午前休・午後休</span><span class="lg-time">時間指定</span><span class="lg-paid">有給</span>
         </div>
-        <p class="hint">日付をタップして選ぶだけ。毎月<strong>25日までに翌月分</strong>を提出してください。<br>グレーの「会社休み」は変更できません。点線の「休※」は役員出勤日で、該当の方は変更できます。</p>
+        <p class="hint">日付をタップして選ぶだけ。毎月<strong>25日までに翌月分</strong>を提出してください。<br>グレーの「会社休み」も出勤に変更できます（<strong>振替休みの指定が必須</strong>）。点線の「休※」は役員出勤日で、該当の方は変更できます。</p>
       </div>
     </div>
 
@@ -292,8 +305,9 @@
 <div class="sheet-mask" id="sheetMask" onclick="closeSheet()"></div>
 <div class="sheet" id="optSheet">
   <h3 id="sheetTitle"></h3>
+  <p class="hint hidden" id="sheetHolidayNote" style="color:var(--orange);margin-top:-8px">会社休みの日です。出勤する場合は振替休みの指定が必要です。</p>
   <div class="opt-grid">
-    <button class="opt o-work" onclick="setDay('〇')">出勤</button>
+    <button class="opt o-work" id="btnWork" onclick="chooseWork()">出勤</button>
     <button class="opt o-off" onclick="setDay('休')">休み</button>
     <button class="opt o-paid" onclick="setDay('有給')">有給</button>
     <button class="opt o-half" onclick="setDay('午前休')">午前休</button>
@@ -301,10 +315,19 @@
     <button class="opt o-time" onclick="toggleTimeRow()">時間指定</button>
     <button class="opt o-clear" onclick="setDay('')">クリア</button>
   </div>
+  <button class="opt o-clear hidden" id="btnHolidayCancel" onclick="cancelHolidayWork()">出勤を取り消す</button>
   <div class="time-row" id="sheetTimeRow">
     <input type="time" id="dayStart"><span>〜</span><input type="time" id="dayEnd">
     <button class="btn" onclick="setDayTime()">決定</button>
   </div>
+</div>
+
+<!-- 振替休み選択シート -->
+<div class="sheet-mask" id="furikaeMask" onclick="closeFurikaeSheet()"></div>
+<div class="sheet" id="furikaeSheet">
+  <h3>振替休みの日を選んでください</h3>
+  <p class="hint" style="margin-top:-8px">出勤日: <strong id="furikaeSourceLabel"></strong>／休みにする日をタップしてください</p>
+  <div class="day-grid" id="furikaeDayGrid"></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -325,6 +348,7 @@ const S = {
   serverValues: {},     // 提出済み {d: '〇'...}
   holidays: {},         // 会社休み {d: 'full'|'exec'}
   edits: {},            // 画面上の変更 {d: value|{start,end}}
+  furikae: {},          // 会社休みに出勤した日の振替休み {出勤日: 振替休みの日}
   editingDay: null
 };
 
@@ -441,7 +465,7 @@ async function pickMonth(offset) {
 
 /* ================== カレンダー ================== */
 async function loadCalendar() {
-  S.edits = {}; updateCount();
+  S.edits = {}; S.furikae = {}; updateCount();
   $('calTable').classList.add('hidden');
   $('calLoading').classList.remove('hidden');
   try {
@@ -477,6 +501,7 @@ function renderCalendar() {
   const [y, m] = monthStr(S.monthOffset).split('-').map(Number);
   const days = new Date(y, m, 0).getDate();
   const first = new Date(y, m - 1, 1).getDay();
+  const swapTargets = new Set(Object.values(S.furikae).map(Number));
   let html = '<tr><th class="sun">日</th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th class="sat">土</th></tr><tr>';
   for (let i = 0; i < first; i++) html += '<td></td>';
   for (let d = 1; d <= days; d++) {
@@ -488,11 +513,18 @@ function renderCalendar() {
     let cls = classOf(typeof v === 'object' ? 'time' : v);
     let label = v ? dispOf(v) : '';
     if (hol === 'full') {
-      cls = 'h-full';
-      label = '会社休み';
+      if (v && v !== '休') {
+        // 会社休みに出勤する場合（振替休みとセット）
+        label = S.furikae[d] ? `出勤→${S.furikae[d]}日` : '出勤⚠';
+      } else {
+        cls = 'h-full';
+        label = '会社休み';
+      }
     } else if (hol === 'exec') {
       cls += ' h-exec';
       if (label === '休') label = '休※';
+    } else if (v === '休' && swapTargets.has(d)) {
+      label = '振替休';
     }
     html += `<td class="${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}">
       <div class="cell ${cls} ${edited ? 'changed' : ''}" onclick="openSheet(${d})">
@@ -505,12 +537,16 @@ function renderCalendar() {
 
 /* ---- 日付選択シート ---- */
 function openSheet(d) {
-  if (S.holidays[d] === 'full') { toast('この日は会社休みです', 'err'); return; }
   S.editingDay = d;
+  const holidayFull = S.holidays[d] === 'full';
   const [y, m] = monthStr(S.monthOffset).split('-').map(Number);
   const dow = '日月火水木金土'[new Date(y, m - 1, d).getDay()];
   $('sheetTitle').textContent = `${m}月${d}日（${dow}）の予定`;
   $('sheetTimeRow').classList.remove('open');
+  $('optSheet').classList.toggle('holiday-mode', holidayFull);
+  $('sheetHolidayNote').classList.toggle('hidden', !holidayFull);
+  $('btnWork').textContent = holidayFull ? '出勤（休日出勤）' : '出勤';
+  $('btnHolidayCancel').classList.toggle('hidden', !(holidayFull && d in S.edits));
   $('sheetMask').classList.add('open');
   $('optSheet').classList.add('open');
 }
@@ -532,9 +568,73 @@ function setDayTime() {
   S.edits[S.editingDay] = { start: s, end: e };
   closeSheet(); renderCalendar(); updateCount();
 }
+
+/* ---- 会社休みへの出勤＋振替休み ---- */
+function chooseWork() {
+  const d = S.editingDay;
+  if (S.holidays[d] !== 'full') { setDay('〇'); return; }
+  const orig = S.serverValues[d] || '';
+  if (orig === '〇') delete S.edits[d];
+  else S.edits[d] = '〇';
+  closeSheet(); renderCalendar(); updateCount();
+  openFurikaeSheet(d);
+}
+function cancelHolidayWork() {
+  const d = S.editingDay;
+  unlinkFurikae(d);
+  delete S.edits[d];
+  closeSheet(); renderCalendar(); updateCount();
+}
+function unlinkFurikae(d) {
+  const target = S.furikae[d];
+  if (target !== undefined) {
+    delete S.furikae[d];
+    if (S.edits[target] === '休') delete S.edits[target];
+  }
+}
+function openFurikaeSheet(sourceDay) {
+  const [y, m] = monthStr(S.monthOffset).split('-').map(Number);
+  const days = new Date(y, m, 0).getDate();
+  const dow = '日月火水木金土'[new Date(y, m - 1, sourceDay).getDay()];
+  $('furikaeSourceLabel').textContent = `${m}月${sourceDay}日（${dow}）`;
+  const usedTargets = new Set(
+    Object.keys(S.furikae).filter(k => Number(k) !== sourceDay).map(k => Number(S.furikae[k]))
+  );
+  let html = '';
+  for (let d = 1; d <= days; d++) {
+    if (d === sourceDay || S.holidays[d] === 'full') continue;
+    const disabled = usedTargets.has(d) ? 'disabled' : '';
+    const cur = Number(S.furikae[sourceDay]) === d ? 'used' : '';
+    html += `<button class="${cur}" ${disabled} onclick="pickFurikaeDay(${sourceDay}, ${d})">${d}日</button>`;
+  }
+  $('furikaeDayGrid').innerHTML = html;
+  $('furikaeMask').classList.add('open');
+  $('furikaeSheet').classList.add('open');
+}
+function closeFurikaeSheet() {
+  $('furikaeMask').classList.remove('open');
+  $('furikaeSheet').classList.remove('open');
+}
+function pickFurikaeDay(sourceDay, targetDay) {
+  const oldTarget = S.furikae[sourceDay];
+  if (oldTarget !== undefined && oldTarget !== targetDay && S.edits[oldTarget] === '休') {
+    delete S.edits[oldTarget];
+  }
+  S.furikae[sourceDay] = targetDay;
+  S.edits[targetDay] = '休';
+  closeFurikaeSheet();
+  renderCalendar(); updateCount();
+  toast(`振替休みを${targetDay}日に設定しました`, 'ok');
+}
+
+function missingFurikaeDays() {
+  return Object.keys(S.edits).filter(d => S.holidays[d] === 'full' && S.edits[d] === '〇' && !S.furikae[d]);
+}
 function updateCount() {
   const n = Object.keys(S.edits).length;
-  $('changeCount').textContent = '変更 ' + n + '件';
+  const missing = missingFurikaeDays();
+  $('changeCount').textContent = missing.length ? `変更 ${n}件（振替休み未設定あり）` : '変更 ' + n + '件';
+  $('changeCount').style.color = missing.length ? 'var(--red)' : '';
   $('submitBtn').disabled = n === 0;
 }
 
@@ -542,6 +642,11 @@ function updateCount() {
 async function submitShift() {
   const n = Object.keys(S.edits).length;
   if (!n) return;
+  const missing = missingFurikaeDays();
+  if (missing.length) {
+    toast(`警告！振替休みが必要です（${missing.join('日, ')}日）`, 'err');
+    return;
+  }
   $('submitBtn').disabled = true;
   $('submitBtn').textContent = '送信中…';
   try {
