@@ -150,6 +150,7 @@
   .opt.o-half { color: #8a6d00; } .opt.o-time { color: var(--blue); }
   .opt.o-sick { color: var(--red); } .opt.o-clear { color: var(--ink); }
   .opt.o-paid { color: #6b3fa0; }
+  .opt.o-holidayoff { color: var(--gray); }
   .time-row { display: none; gap: 8px; margin-top: 12px; align-items: center; }
   .time-row.open { display: flex; }
   .time-row input { flex: 1; padding: 12px; font-size: 16px; border: 1.5px solid var(--line); border-radius: 10px; }
@@ -157,7 +158,6 @@
 
   .sheet.holiday-mode .o-off, .sheet.holiday-mode .o-half,
   .sheet.holiday-mode .o-time, .sheet.holiday-mode .o-clear, .sheet.holiday-mode .o-paid { display: none; }
-  #btnHolidayCancel { width: 100%; margin-top: 8px; }
 
   .day-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; max-height: 46vh; overflow-y: auto; }
   .day-grid button {
@@ -308,6 +308,7 @@
   <p class="hint hidden" id="sheetHolidayNote" style="color:var(--orange);margin-top:-8px">会社休みの日です。出勤する場合は振替休みの指定が必要です。</p>
   <div class="opt-grid">
     <button class="opt o-work" id="btnWork" onclick="chooseWork()">出勤</button>
+    <button class="opt o-holidayoff hidden" id="btnHolidayOff" onclick="chooseHolidayOff()">会社休み</button>
     <button class="opt o-off" onclick="setDay('休')">休み</button>
     <button class="opt o-paid" onclick="setDay('有給')">有給</button>
     <button class="opt o-half" onclick="setDay('午前休')">午前休</button>
@@ -315,7 +316,6 @@
     <button class="opt o-time" onclick="toggleTimeRow()">時間指定</button>
     <button class="opt o-clear" onclick="setDay('')">クリア</button>
   </div>
-  <button class="opt o-clear hidden" id="btnHolidayCancel" onclick="cancelHolidayWork()">出勤を取り消す</button>
   <div class="time-row" id="sheetTimeRow">
     <input type="time" id="dayStart"><span>〜</span><input type="time" id="dayEnd">
     <button class="btn" onclick="setDayTime()">決定</button>
@@ -515,7 +515,7 @@ function renderCalendar() {
     if (hol === 'full') {
       if (v && v !== '休') {
         // 会社休みに出勤する場合（振替休みとセット）
-        label = S.furikae[d] ? `出勤→${S.furikae[d]}日` : '出勤⚠';
+        label = furikaeIsValid(d) ? `出勤→${S.furikae[d]}日` : '出勤⚠';
       } else {
         cls = 'h-full';
         label = '会社休み';
@@ -546,7 +546,7 @@ function openSheet(d) {
   $('optSheet').classList.toggle('holiday-mode', holidayFull);
   $('sheetHolidayNote').classList.toggle('hidden', !holidayFull);
   $('btnWork').textContent = holidayFull ? '出勤（休日出勤）' : '出勤';
-  $('btnHolidayCancel').classList.toggle('hidden', !(holidayFull && d in S.edits));
+  $('btnHolidayOff').classList.toggle('hidden', !holidayFull);
   $('sheetMask').classList.add('open');
   $('optSheet').classList.add('open');
 }
@@ -579,7 +579,7 @@ function chooseWork() {
   closeSheet(); renderCalendar(); updateCount();
   openFurikaeSheet(d);
 }
-function cancelHolidayWork() {
+function chooseHolidayOff() {
   const d = S.editingDay;
   unlinkFurikae(d);
   delete S.edits[d];
@@ -592,13 +592,22 @@ function unlinkFurikae(d) {
     if (S.edits[target] === '休') delete S.edits[target];
   }
 }
+/** 出勤日dの振替休みが今もちゃんと有効か（振替先が後から別の予定に変更されていないか） */
+function furikaeIsValid(d) {
+  const target = S.furikae[d];
+  if (target === undefined) return false;
+  const cur = target in S.edits ? S.edits[target] : S.serverValues[target];
+  return cur === '休';
+}
 function openFurikaeSheet(sourceDay) {
   const [y, m] = monthStr(S.monthOffset).split('-').map(Number);
   const days = new Date(y, m, 0).getDate();
   const dow = '日月火水木金土'[new Date(y, m - 1, sourceDay).getDay()];
   $('furikaeSourceLabel').textContent = `${m}月${sourceDay}日（${dow}）`;
   const usedTargets = new Set(
-    Object.keys(S.furikae).filter(k => Number(k) !== sourceDay).map(k => Number(S.furikae[k]))
+    Object.keys(S.furikae)
+      .filter(k => Number(k) !== sourceDay && furikaeIsValid(Number(k)))
+      .map(k => Number(S.furikae[k]))
   );
   let html = '';
   for (let d = 1; d <= days; d++) {
@@ -628,7 +637,7 @@ function pickFurikaeDay(sourceDay, targetDay) {
 }
 
 function missingFurikaeDays() {
-  return Object.keys(S.edits).filter(d => S.holidays[d] === 'full' && S.edits[d] === '〇' && !S.furikae[d]);
+  return Object.keys(S.edits).filter(d => S.holidays[d] === 'full' && S.edits[d] === '〇' && !furikaeIsValid(d));
 }
 function updateCount() {
   const n = Object.keys(S.edits).length;
