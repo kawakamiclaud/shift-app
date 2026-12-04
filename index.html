@@ -197,6 +197,17 @@
   }
   @keyframes spin { to { transform: rotate(360deg); } }
   .hidden { display: none !important; }
+  .login-field { display: block; font-size: 13px; font-weight: 700; color: var(--gray); margin: 0 0 6px; }
+  .login-input {
+    width: 100%; padding: 14px; font-size: 20px; letter-spacing: .08em;
+    border: 1.5px solid var(--line); border-radius: 10px; margin-bottom: 14px;
+  }
+  .login-input:focus { outline: none; border-color: var(--green); }
+  .login-err { color: var(--red); font-size: 13px; font-weight: 700; margin: -4px 0 12px; min-height: 1em; }
+  .me-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 12px; color: var(--gray); margin: -4px 2px 12px; }
+  .me-bar b { color: var(--ink); }
+  .who.proxy { background: var(--orange-pale); color: #b5601d; }
   .mock-badge {
     background: var(--amber); color: #fff; font-size: 11px; font-weight: 700;
     padding: 2px 8px; border-radius: 999px; margin-left: 8px; vertical-align: 2px;
@@ -211,19 +222,39 @@
 </header>
 
 <main>
+  <!-- ログイン（2026-11-30〜 社員IDで本人確認） -->
+  <section id="scrLogin" class="card hidden">
+    <p class="step-title">社員IDでログイン</p>
+    <label class="login-field" for="loginId">社員ID</label>
+    <input class="login-input" id="loginId" inputmode="numeric" autocomplete="username" placeholder="例：123">
+    <div id="pinWrap" class="hidden">
+      <label class="login-field" for="loginPin">暗証番号</label>
+      <input class="login-input" id="loginPin" type="password" inputmode="numeric" autocomplete="current-password">
+    </div>
+    <p class="login-err" id="loginErr"></p>
+    <button class="btn" id="loginBtn" onclick="doLogin()">ログイン</button>
+    <p class="hint">一度ログインすると、このスマホでは次から自動でログインします。<br>社員IDが分からないときは事務所に聞いてください。</p>
+  </section>
+
+  <!-- 管理者だけ：だれのシフトを入れるか選ぶ -->
+  <div id="meBar" class="me-bar hidden">
+    <span>ログイン中：<b id="meName"></b><span id="meAdmin"></span></span>
+    <button class="link-btn" onclick="logout()">ログアウト</button>
+  </div>
+
   <!-- STEP1: 区分 -->
-  <section id="scrGroup" class="card">
-    <p class="step-title">① 自分の区分を選んでください</p>
+  <section id="scrGroup" class="card hidden">
+    <p class="step-title">① 入力する人の区分を選んでください</p>
     <div class="choice-grid">
       <button class="btn" onclick="pickGroup('staff')">社員</button>
       <button class="btn secondary" onclick="pickGroup('part')">パート・<br>アルバイト</button>
     </div>
-    <p class="hint">ログインは不要です。次の画面で自分の名前をタップするだけ。</p>
+    <p class="hint">管理者なので、自分以外の人の代わりにも入力できます。<br><button class="link-btn" style="padding:6px 0" onclick="pickSelf()">→ 自分のシフトを開く</button></p>
   </section>
 
   <!-- STEP2: 名前 -->
   <section id="scrName" class="card hidden">
-    <p class="step-title">② 自分の名前をタップ</p>
+    <p class="step-title">② 入力する人の名前をタップ</p>
     <div id="nameList" class="name-grid"></div>
     <div id="nameLoading" class="loading"><div class="spinner"></div>名簿を読み込んでいます…</div>
     <p class="hint"><button class="link-btn" onclick="backToGroup()">← 区分を選び直す</button></p>
@@ -233,7 +264,7 @@
   <section id="scrMain" class="hidden">
     <div class="topbar">
       <span class="who" id="whoLabel"></span>
-      <button class="link-btn" onclick="backToName()">名前を変更</button>
+      <button class="link-btn hidden" id="changeNameBtn" onclick="backToName()">名前を変更</button>
     </div>
 
     <div class="tabs">
@@ -340,7 +371,13 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbz2Jbdf_oX9xCjRueOr2y-F
 const MOCK = !API_URL || new URLSearchParams(location.search).has('mock');
 
 /* ================== 状態 ================== */
+const TOKEN_KEY = 'shiftToken';
+const ME_KEY = 'shiftMe';
+localStorage.removeItem('initCache');   // 旧版の全員の名簿キャッシュは消す
+
 const S = {
+  token: localStorage.getItem(TOKEN_KEY) || '',
+  me: JSON.parse(localStorage.getItem(ME_KEY) || 'null'),   // {id, name, admin, group}
   group: null,          // 'staff' | 'part'
   name: null,
   monthOffset: 1,       // 0=今月 1=翌月
@@ -363,15 +400,27 @@ function monthLabel(offset) {
 }
 
 /* ================== API ================== */
+/* エラー文が「AUTH:」で始まる＝ログインし直しが必要 */
+function checkAuthError(msg) {
+  if (/^AUTH:/.test(msg || '')) {
+    logout(msg.replace(/^AUTH:\s*/, ''));
+    const err = new Error(msg.replace(/^AUTH:\s*/, ''));
+    err.auth = true;
+    throw err;
+  }
+  throw new Error(msg);
+}
 async function api(params) {
+  params = Object.assign({}, params, { token: S.token });
   if (MOCK) return mockApi(params);
   const qs = new URLSearchParams(params).toString();
   const res = await fetch(API_URL + '?' + qs);
   const j = await res.json();
-  if (!j.ok) throw new Error(j.error);
+  if (!j.ok) checkAuthError(j.error);
   return j.data;
 }
 async function apiPost(body) {
+  body = Object.assign({}, body, { token: S.token });
   if (MOCK) return mockApi(body);
   const res = await fetch(API_URL, {
     method: 'POST',
@@ -379,18 +428,42 @@ async function apiPost(body) {
     body: JSON.stringify(body)
   });
   const j = await res.json();
-  if (!j.ok) throw new Error(j.error);
+  if (!j.ok) checkAuthError(j.error);
   return j.data;
 }
 
 /* お試しモード（API未設定でも動きを確認できる） */
 function mockApi(p) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
+  // お試しの社員ID：1=髙木 綾（パート）／2=益田 靖大（社員・暗証番号1234）／9=曽我 小夏（管理者）
+  const MOCK_USERS = {
+    '1': { id: '1', name: '髙木 綾', admin: false, group: 'part' },
+    '2': { id: '2', name: '益田 靖大', admin: false, group: 'staff', pin: '1234' },
+    '9': { id: '9', name: '曽我 小夏', admin: true, group: 'staff' }
+  };
   return wait(300).then(() => {
-    if (p.action === 'init') return {
-      staff: ['益田 靖大', '古澤 優太', '村中 健一', '平田 勇聖', '林田 愛実', '曽我 小夏', '木ノ下 茜'],
-      part: ['髙木 綾', '山隈 渚', '米谷 弥美', '津村 桃香', '細川 友里香', '藤本 小有里', '池田 絢香']
-    };
+    if (p.action === 'login') {
+      const u = MOCK_USERS[String(p.id || '').normalize('NFKC').trim().replace(/^0+(?=\d)/, '')];
+      if (!u) throw new Error('この社員IDは登録されていません。事務所に確認してください');
+      if (u.pin && !p.pin) return { needPin: true };
+      if (u.pin && p.pin !== u.pin) throw new Error('暗証番号がちがいます');
+      const me = Object.assign({}, u); delete me.pin;
+      return { token: 'mock.' + u.id, me };
+    }
+    const meU = MOCK_USERS[String(p.token || '').replace('mock.', '')];
+    if (!meU) throw new Error('もう一度ログインしてください');
+    if (p.action === 'init') {
+      const all = {
+        staff: ['益田 靖大', '古澤 優太', '村中 健一', '平田 勇聖', '林田 愛実', '曽我 小夏', '木ノ下 茜'],
+        part: ['髙木 綾', '山隈 渚', '米谷 弥美', '津村 桃香', '細川 友里香', '藤本 小有里', '池田 絢香']
+      };
+      const me = Object.assign({}, meU); delete me.pin;
+      if (meU.admin) return Object.assign(all, { me });
+      return { staff: all.staff.filter(n => n === meU.name), part: all.part.filter(n => n === meU.name), me };
+    }
+    if ((p.action === 'person' || p.action === 'submitShift' || p.action === 'todayChange') && !meU.admin && p.name !== meU.name) {
+      throw new Error('自分以外のシフトは操作できません');
+    }
     if (p.action === 'person') {
       const v = {};
       [2, 9, 23, 30].forEach(d => v[d] = '休');
@@ -407,9 +480,90 @@ function mockApi(p) {
 /* ================== 画面遷移 ================== */
 const $ = id => document.getElementById(id);
 function show(id) {
-  ['scrGroup', 'scrName', 'scrMain'].forEach(s => $(s).classList.toggle('hidden', s !== id));
+  ['scrLogin', 'scrGroup', 'scrName', 'scrMain'].forEach(s => $(s).classList.toggle('hidden', s !== id));
   $('submitBar').classList.toggle('hidden', id !== 'scrMain');
+  $('meBar').classList.toggle('hidden', id === 'scrLogin' || !S.me);
+  if (S.me) {
+    $('meName').textContent = S.me.name + ' さん';
+    $('meAdmin').textContent = S.me.admin ? '（管理者）' : '';
+  }
 }
+
+/* ================== ログイン ================== */
+function showLogin(msg) {
+  show('scrLogin');
+  $('loginErr').textContent = msg || '';
+  $('loginBtn').disabled = false;
+  $('loginBtn').textContent = 'ログイン';
+  setTimeout(() => $('loginId').focus(), 50);
+}
+async function doLogin() {
+  const id = $('loginId').value.trim();
+  const pinShown = !$('pinWrap').classList.contains('hidden');
+  const pin = pinShown ? $('loginPin').value.trim() : '';
+  if (!id) { $('loginErr').textContent = '社員IDを入力してください'; return; }
+  if (pinShown && !pin) { $('loginErr').textContent = '暗証番号を入力してください'; return; }
+  $('loginErr').textContent = '';
+  $('loginBtn').disabled = true;
+  $('loginBtn').textContent = '確認中…';
+  try {
+    const r = await apiPost({ action: 'login', id, pin });
+    if (r.needPin) {
+      $('pinWrap').classList.remove('hidden');
+      $('loginErr').textContent = '暗証番号を入力してください';
+      $('loginBtn').disabled = false;
+      $('loginBtn').textContent = 'ログイン';
+      $('loginPin').focus();
+      return;
+    }
+    S.token = r.token; S.me = r.me;
+    localStorage.setItem(TOKEN_KEY, S.token);
+    localStorage.setItem(ME_KEY, JSON.stringify(S.me));
+    $('loginPin').value = '';
+    $('pinWrap').classList.add('hidden');
+    startApp();
+  } catch (e) {
+    $('loginErr').textContent = e.message;
+    $('loginBtn').disabled = false;
+    $('loginBtn').textContent = 'ログイン';
+  }
+}
+function logout(msg) {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(ME_KEY);
+  S.token = ''; S.me = null; S.init = null; S.name = null;
+  S.edits = {}; S.furikae = {};
+  closeSheet(); closeFurikaeSheet();
+  showLogin(msg);
+}
+$('loginId').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+$('loginPin').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+
+/** ログイン後の最初の画面。ふつうの人は自分のカレンダー、管理者は区分選びから */
+function startApp() {
+  if (S.me.admin) show('scrGroup');
+  else pickName(S.me.name);
+  refreshMe();
+}
+/** 利用者シートの変更（管理者になった・名前が直った等）を取り込む。だめなら自動でログイン画面へ */
+async function refreshMe() {
+  try {
+    const d = await api({ action: 'init', month: monthStr(1) });
+    if (d.me) {
+      const changed = JSON.stringify(d.me) !== JSON.stringify(S.me);
+      S.me = d.me;
+      localStorage.setItem(ME_KEY, JSON.stringify(S.me));
+      if (S.me.admin) S.init = d;
+      if (changed) {
+        $('meName').textContent = S.me.name + ' さん';
+        $('meAdmin').textContent = S.me.admin ? '（管理者）' : '';
+        if (!S.me.admin && S.name !== S.me.name) pickName(S.me.name);   // 管理者でなくなった等
+        else updateWho();
+      }
+    }
+  } catch (e) { /* 通信できないときは保存済みの情報のまま使う（AUTHのときはログイン画面に戻っている） */ }
+}
+function pickSelf() { pickName(S.me.name); }
 
 async function pickGroup(g) {
   S.group = g;
@@ -417,14 +571,9 @@ async function pickGroup(g) {
   $('nameList').innerHTML = '';
   $('nameLoading').classList.remove('hidden');
   try {
-    if (!S.init) {
-      const cached = localStorage.getItem('initCache');
-      if (cached) { S.init = JSON.parse(cached); renderNames(); }
-      S.init = await api({ action: 'init', month: monthStr(1) });
-      localStorage.setItem('initCache', JSON.stringify(S.init));
-    }
+    if (!S.init) S.init = await api({ action: 'init', month: monthStr(1) });
     renderNames();
-  } catch (e) { toast('名簿の読み込みに失敗: ' + e.message, 'err'); }
+  } catch (e) { if (!e.auth) toast('名簿の読み込みに失敗: ' + e.message, 'err'); }
 }
 function renderNames() {
   if (!S.init) return;
@@ -434,11 +583,21 @@ function renderNames() {
     `<button class="name-btn" onclick="pickName('${n.replace(/'/g, "\\'")}')">${n}</button>`).join('');
 }
 function backToGroup() { show('scrGroup'); }
-function backToName() { show('scrName'); renderNames(); }
+function backToName() { if (!S.me || !S.me.admin) return; show('scrGroup'); }
+
+function updateWho() {
+  if (!S.name) return;
+  const proxy = S.me && S.name !== S.me.name;
+  $('whoLabel').textContent = S.name + ' さん' + (proxy ? '（代理入力）' : '');
+  $('whoLabel').classList.toggle('proxy', !!proxy);
+  $('changeNameBtn').classList.toggle('hidden', !(S.me && S.me.admin));
+}
 
 async function pickName(n) {
+  if (!S.me) { showLogin(); return; }
+  if (!S.me.admin) n = S.me.name;   // ふつうの人は自分の名前だけ
   S.name = n;
-  $('whoLabel').textContent = n + ' さん';
+  updateWho();
   show('scrMain');
   showTab('shift');
   $('mThis').textContent = monthLabel(0);
@@ -452,7 +611,7 @@ function showTab(t) {
     $('pane' + x).classList.toggle('hidden', x.toLowerCase() !== t);
   });
   $('submitBar').classList.toggle('hidden', t !== 'shift');
-  if (t === 'today') $('todayDate').value = new Date().toISOString().slice(0, 10);
+  if (t === 'today') { const n = new Date(); $('todayDate').value = n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); }  // 日本時間の今日（toISOStringだと朝9時前は前日になる）
   if (t === 'hist') loadHistory();
 }
 
@@ -475,7 +634,7 @@ async function loadCalendar() {
   } catch (e) {
     S.serverValues = {};
     S.holidays = {};
-    toast('読み込みに失敗: ' + e.message, 'err');
+    if (!e.auth) toast('読み込みに失敗: ' + e.message, 'err');
   }
   renderCalendar();
   $('calLoading').classList.add('hidden');
@@ -668,7 +827,7 @@ async function submitShift() {
     renderCalendar(); updateCount();
     toast('提出しました。シフト表に反映済みです ✓', 'ok');
   } catch (e) {
-    toast('送信に失敗しました: ' + e.message, 'err');
+    if (!e.auth) toast('送信に失敗しました: ' + e.message, 'err');
   }
   $('submitBtn').textContent = 'この内容で提出する';
   updateCount();
@@ -701,7 +860,7 @@ async function sendToday() {
     todayType = null;
     $('todayTimeRow').classList.remove('open');
   } catch (e) {
-    toast('送信に失敗しました: ' + e.message, 'err');
+    if (!e.auth) toast('送信に失敗しました: ' + e.message, 'err');
   }
   $('todaySend').disabled = false;
   $('todaySend').textContent = 'この内容で送信する';
@@ -723,7 +882,7 @@ async function loadHistory() {
       : '<p class="hint">当日変更の記録はまだありません。</p>';
   } catch (e) {
     $('histLoading').classList.add('hidden');
-    toast('履歴の読み込みに失敗: ' + e.message, 'err');
+    if (!e.auth) toast('履歴の読み込みに失敗: ' + e.message, 'err');
   }
 }
 
@@ -738,6 +897,10 @@ function toast(msg, kind) {
 }
 
 if (MOCK) $('mockBadge').classList.remove('hidden');
+
+/* ================== 起動 ================== */
+if (S.token && S.me) startApp();
+else showLogin();
 </script>
 </body>
 </html>
